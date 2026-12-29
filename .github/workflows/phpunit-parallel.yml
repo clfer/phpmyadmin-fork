@@ -1,0 +1,102 @@
+name: PHPUnit 14 --parallel
+
+on:
+  push:
+    branches: [investigate-phpunit14-parallel]
+
+permissions:
+  contents: read
+
+env:
+  SEED: '20261229'
+  LIMIT: '180'
+  HISTORY_FILE: build/history/test-run-history
+
+jobs:
+  timed:
+    name: Timed runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Runs, alternating
+        run: |
+          export HISTORY=$HISTORY_FILE TIMED=1
+          for i in 1 2 3; do
+            .github/repro/run-phpunit.sh seq-$i --no-logging
+            .github/repro/run-phpunit.sh par2-$i --no-logging --parallel 2
+            .github/repro/run-phpunit.sh par4-$i --no-logging --parallel 4
+          done
+      - uses: ./.github/actions/compare
+        with:
+          artifact: timed
+
+  repeated:
+    name: Repeated runs ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: One sequential run, then 5 parallel runs
+        run: |
+          export HISTORY=$HISTORY_FILE
+          .github/repro/run-phpunit.sh seq-1 --no-logging
+          for i in 1 2 3 4 5; do
+            .github/repro/run-phpunit.sh par4-$i --no-logging --parallel 4
+          done
+      - uses: ./.github/actions/compare
+        with:
+          artifact: repeated-${{ matrix.part }}
+
+  workers:
+    name: Worker processes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: One sequential run, then one parallel run with event logs
+        run: |
+          export HISTORY=$HISTORY_FILE TIMED=1
+          .github/repro/run-phpunit.sh seq-1 --no-logging
+          mkdir -p build/runs/events-1 && echo 4 > build/runs/events-1/workers
+          .github/repro/run-phpunit.sh events-1 --no-logging --parallel 4 \
+            --log-events-text build/runs/events-1/events.txt
+      - uses: ./.github/actions/compare
+        with:
+          artifact: workers
+
+  paratest:
+    name: ParaTest on PHPUnit 13.5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Use PHPUnit 13.5 and ParaTest
+        run: cp .github/repro/paratest/composer.json .github/repro/paratest/composer.lock .
+      - uses: ./.github/actions/setup
+      - name: Runs, alternating
+        run: |
+          export HISTORY=$HISTORY_FILE TIMED=1
+          for i in 1 2 3; do
+            .github/repro/run-phpunit.sh seq-$i --no-logging
+            BIN=vendor/bin/paratest .github/repro/run-phpunit.sh paratest-$i --processes 4
+          done
+      - uses: ./.github/actions/compare
+        with:
+          artifact: paratest
+          options: --outcomes-only

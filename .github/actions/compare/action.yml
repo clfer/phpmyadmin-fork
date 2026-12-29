@@ -1,0 +1,31 @@
+name: Compare the runs
+inputs:
+  options:
+    default: ''
+  artifact:
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Compare
+      shell: bash
+      run: |
+        set -o pipefail
+        php .github/repro/compare-runs.php --differing=build/differing.txt ${{ inputs.options }} build/runs | tee build/runs/comparison.txt
+    - name: Run the differing classes again, alone and sequentially
+      if: failure()
+      shell: bash
+      run: |
+        [ -s build/differing.txt ] || exit 0
+        i=0
+        while read -r class; do
+          i=$((i + 1))
+          [ "$i" -le 10 ] || break
+          .github/repro/run-phpunit.sh "alone-$i" --filter "^${class//\\/\\\\}::"
+          cat "build/runs/alone-$i/output.txt"
+        done < build/differing.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ inputs.artifact }}
+        path: build/runs

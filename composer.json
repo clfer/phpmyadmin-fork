@@ -119,11 +119,11 @@
         "phpstan/phpstan-phpunit": "^2.0",
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpstan/phpstan-webmozart-assert": "^2.0",
-        "phpunit/phpunit": "^12.5",
+        "phpunit/phpunit": "dev-main#76afc06b042144984f872ad714295d053aa82675",
         "pragmarx/google2fa-qrcode": "^4.0",
+        "sebastian/choice-sequence": "^1.0@dev",
         "symfony/console": "^7.1",
         "tecnickcom/tcpdf": "^6.4.4",
-        "vimeo/psalm": "^7.4",
         "web-auth/webauthn-lib": "^5.3"
     },
     "extra": {
@@ -156,9 +156,6 @@
             "dealerdirect/phpcodesniffer-composer-installer": true,
             "phpstan/extension-installer": true,
             "composer/package-versions-deprecated": true
-        },
-        "platform": {
-            "php": "8.3.99"
         },
         "policy": {
             "advisories": {

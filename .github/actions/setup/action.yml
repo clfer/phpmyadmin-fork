@@ -1,0 +1,26 @@
+name: Set up phpMyAdmin
+runs:
+  using: composite
+  steps:
+    - name: Generate translation files
+      shell: bash
+      run: |
+        sudo apt-get install -y gettext
+        ./bin/generate-mo --quiet
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.5'
+        extensions: mbstring, iconv, mysqli, zip, gd, bz2
+        coverage: none
+    - uses: ramsey/composer-install@v4
+    - name: Versions
+      shell: bash
+      run: |
+        php -v; nproc; free -m
+        php -r 'require "vendor/autoload.php"; foreach (["phpunit/phpunit", "brianium/paratest"] as $p) { if (Composer\InstalledVersions::isInstalled($p)) { echo $p, " ", Composer\InstalledVersions::getPrettyVersion($p), " ", Composer\InstalledVersions::getReference($p), "\n"; } }'
+    - name: Record test durations (discarded run)
+      shell: bash
+      run: |
+        .github/repro/run-phpunit.sh warmup --no-logging
+        mkdir -p build/history && cp build/.phpunit.cache/test-run-history build/history/
+        rm -rf build/runs/warmup
