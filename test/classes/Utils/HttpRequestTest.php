@@ -9,9 +9,18 @@ use PhpMyAdmin\Tests\AbstractTestCase;
 use PhpMyAdmin\Utils\HttpRequest;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 
+use function basename;
+use function dirname;
+use function ini_get;
+use function ini_set;
 use function is_dir;
+use function restore_error_handler;
+use function set_error_handler;
+use function sys_get_temp_dir;
 
 use const CURLOPT_CAINFO;
 use const CURLOPT_CAPATH;
@@ -22,6 +31,9 @@ use const CURLOPT_PROXY;
 use const CURLOPT_PROXYUSERPWD;
 use const CURLOPT_SSL_VERIFYHOST;
 use const CURLOPT_SSL_VERIFYPEER;
+use const DIRECTORY_SEPARATOR;
+use const PATH_SEPARATOR;
+use const PHP_BINARY;
 
 /**
  * No test sends a request: they check what is given to curl and to the HTTP stream wrapper,
@@ -32,6 +44,9 @@ use const CURLOPT_SSL_VERIFYPEER;
 #[CoversClass(HttpRequest::class)]
 class HttpRequestTest extends AbstractTestCase
 {
+    /** @var list<string> */
+    private $warnings = [];
+
     /**
      * @requires extension curl
      */
@@ -66,6 +81,22 @@ class HttpRequestTest extends AbstractTestCase
         self::assertSame('user:pass', $options[CURLOPT_PROXYUSERPWD]);
     }
 
+    /**
+     * @requires extension curl
+     */
+    #[RequiresPhpExtension('curl')]
+    public function testCurlOptionsForCustomMethodThroughProxyWithoutCredentials(): void
+    {
+        $this->setProxy(false);
+        $options = $this->getOptions('getCurlOptions', 'PUT', 'data', '');
+
+        self::assertSame('PUT', $options[CURLOPT_CUSTOMREQUEST]);
+        self::assertArrayNotHasKey(CURLOPT_POSTFIELDS, $options);
+        self::assertArrayNotHasKey(CURLOPT_HTTPHEADER, $options);
+        self::assertSame('proxy.example.com:3128', $options[CURLOPT_PROXY]);
+        self::assertArrayNotHasKey(CURLOPT_PROXYUSERPWD, $options);
+    }
+
     public function testStreamContextOptionsForGet(): void
     {
         $options = $this->getOptions('getStreamContextOptions', 'GET', null, '');
@@ -97,6 +128,95 @@ class HttpRequestTest extends AbstractTestCase
             'Content-Type: application/json',
             'Proxy-Authorization: Basic dXNlcjpwYXNz',
         ], $options['http']['header']);
+    }
+
+    public function testStreamContextOptionsForCustomMethodThroughProxyWithoutCredentials(): void
+    {
+        $this->setProxy(false);
+        $options = $this->getOptions('getStreamContextOptions', 'PUT', 'data', '');
+
+        self::assertSame(
+            [
+                'method' => 'PUT',
+                'request_fulluri' => true,
+                'timeout' => 10,
+                'user_agent' => 'phpMyAdmin',
+                'proxy' => 'proxy.example.com:3128',
+                'header' => ['Accept: */*'],
+            ],
+            $options['http']
+        );
+    }
+
+    /**
+     * Test CA bundle configuration without open_basedir restrictions.
+     */
+    public function testCaInfoWithoutOpenBasedir(): void
+    {
+        if (ini_get('open_basedir') !== '') {
+            self::markTestSkipped('Configuration directive open_basedir is enabled.');
+        }
+
+        self::assertSame(
+            ['cafile' => __FILE__],
+            $this->callFunction(new HttpRequest(), HttpRequest::class, 'getCaInfo', [__FILE__])
+        );
+        self::assertSame(
+            ['capath' => __DIR__],
+            $this->callFunction(new HttpRequest(), HttpRequest::class, 'getCaInfo', [__DIR__])
+        );
+    }
+
+    /**
+     * Test CA bundle configuration inside open_basedir restrictions.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testCaInfoInsideOpenBasedir(): void
+    {
+        $openBasedir = sys_get_temp_dir() . PATH_SEPARATOR . dirname(__DIR__, 3);
+        self::assertNotFalse(ini_set('open_basedir', $openBasedir));
+
+        self::assertSame(
+            ['cafile' => __FILE__],
+            $this->callFunction(new HttpRequest(), HttpRequest::class, 'getCaInfo', [__FILE__])
+        );
+        self::assertSame(
+            ['capath' => __DIR__],
+            $this->callFunction(new HttpRequest(), HttpRequest::class, 'getCaInfo', [__DIR__])
+        );
+    }
+
+    /**
+     * Test that an inaccessible CA bundle falls back to the system default.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testInaccessibleCaBundleFallsBackToSystemDefault(): void
+    {
+        $openBasedir = sys_get_temp_dir() . PATH_SEPARATOR . dirname(__DIR__, 3);
+        self::assertNotFalse(ini_set('open_basedir', $openBasedir));
+        $binaryDir = dirname(PHP_BINARY);
+        $caPathOrFile = $binaryDir . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR
+            . basename($binaryDir) . DIRECTORY_SEPARATOR . basename(PHP_BINARY);
+
+        set_error_handler(function (int $_errno, string $errstr): bool {
+            $this->warnings[] = $errstr;
+
+            return true;
+        });
+
+        $caInfo = $this->callFunction(new HttpRequest(), HttpRequest::class, 'getCaInfo', [$caPathOrFile]);
+        restore_error_handler();
+
+        self::assertSame([], $this->warnings);
+        self::assertSame([], $caInfo);
     }
 
     /**
@@ -162,11 +282,11 @@ class HttpRequestTest extends AbstractTestCase
         ];
     }
 
-    private function setProxy(): void
+    private function setProxy(bool $withCredentials = true): void
     {
         $GLOBALS['cfg']['ProxyUrl'] = 'proxy.example.com:3128';
-        $GLOBALS['cfg']['ProxyUser'] = 'user';
-        $GLOBALS['cfg']['ProxyPass'] = 'pass';
+        $GLOBALS['cfg']['ProxyUser'] = $withCredentials ? 'user' : '';
+        $GLOBALS['cfg']['ProxyPass'] = $withCredentials ? 'pass' : '';
     }
 
     private function getOptions(string $function, string $method, ?string $content, string $header): array
